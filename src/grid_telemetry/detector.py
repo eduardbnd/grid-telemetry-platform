@@ -9,13 +9,22 @@ from datetime import UTC, datetime
 
 import asyncpg
 from aiokafka import ConsumerRebalanceListener
+from prometheus_client import Counter
 
-from grid_telemetry.database import Stopping, create_pool, retry_until_available
+from grid_telemetry.database import SAVE_SECONDS, Stopping, create_pool, retry_until_available
 from grid_telemetry.kafka import commit_batch, create_consumer, parse_message, total_lag
 from grid_telemetry.rules import Closed, Detector, Event, Opened, SiteState
-from grid_telemetry.service import configure_logging, heartbeat, stop_on_signal
+from grid_telemetry.service import (
+    configure_logging,
+    heartbeat,
+    start_metrics_server,
+    stop_on_signal,
+)
 
 log = logging.getLogger("detector")
+
+CHECKED = Counter("grid_readings_checked_total", "Readings checked against the rules")
+INCIDENTS = Counter("grid_incidents_total", "Incidents by kind and action", ["kind", "action"])
 
 OPEN_INCIDENT = """
 INSERT INTO incidents (site_id, kind, value, started_at, opened_at)
@@ -64,6 +73,11 @@ async def load_state(pool: asyncpg.Pool, partitions: list[int]) -> list[SiteStat
 
 async def save(pool: asyncpg.Pool, events: list[Event], states: list[SiteState]) -> None:
     """Save incidents and state in one transaction, so they can never disagree."""
+    with SAVE_SECONDS.time():
+        await _save(pool, events, states)
+
+
+async def _save(pool: asyncpg.Pool, events: list[Event], states: list[SiteState]) -> None:
     async with pool.acquire() as connection, connection.transaction():
         for event in events:
             match event:
@@ -107,6 +121,7 @@ class Ownership(ConsumerRebalanceListener):
 
 async def main() -> None:
     configure_logging()
+    start_metrics_server()
     stop = stop_on_signal()
     pool = await create_pool()
     detector = Detector()
@@ -139,6 +154,8 @@ async def main() -> None:
         for event in events:
             action = "opened" if isinstance(event, Opened) else "closed"
             log.info("%s %s on %s", action, event.kind, event.site_id)
+            INCIDENTS.labels(event.kind, action).inc()
+        CHECKED.inc(count)
         await commit_batch(consumer, batch)
         return count
 

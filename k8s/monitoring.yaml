@@ -1,0 +1,42 @@
+# Values for the kube-prometheus-stack chart, reduced to what this platform uses.
+prometheus:
+  prometheusSpec:
+    scrapeInterval: 10s
+    retention: 2d
+    # Pick up monitors from every namespace, not only those installed by this chart.
+    podMonitorSelectorNilUsesHelmValues: false
+    serviceMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    resources:
+      requests: {cpu: 100m, memory: 512Mi}
+      limits: {memory: 1Gi}
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          accessModes: [ReadWriteOnce]
+          resources:
+            requests: {storage: 5Gi}
+
+grafana:
+  defaultDashboardsEnabled: false
+  sidecar:
+    datasources:
+      searchNamespace: ALL
+  grafana.ini:
+    # Reachable only through a local port-forward, so viewing needs no login.
+    auth.anonymous: {enabled: true, org_role: Viewer}
+  resources:
+    requests: {cpu: 50m, memory: 256Mi}
+    limits: {memory: 512Mi}
+
+defaultRules: {create: false}
+alertmanager: {enabled: false}
+
+# The nodes are containers on one machine, and k3s runs its control plane in one process.
+nodeExporter: {enabled: false}
+kubeApiServer: {enabled: false}
+kubeControllerManager: {enabled: false}
+kubeScheduler: {enabled: false}
+kubeProxy: {enabled: false}
+kubeEtcd: {enabled: false}
+coreDns: {enabled: false}

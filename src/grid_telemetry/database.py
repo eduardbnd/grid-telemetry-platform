@@ -6,10 +6,18 @@ import os
 from collections.abc import Awaitable, Callable
 
 import asyncpg
+from prometheus_client import Counter, Histogram
 
 from grid_telemetry.service import heartbeat
 
 log = logging.getLogger("database")
+
+DATABASE_RETRIES = Counter("grid_database_retries_total", "Attempts that found the database down")
+SAVE_SECONDS = Histogram(
+    "grid_save_seconds",
+    "Time to save one batch",
+    buckets=(0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10),
+)
 
 # Errors that go away when the database comes back. Anything else is a bug and
 # must stop the service instead of being retried forever.
@@ -46,5 +54,6 @@ async def retry_until_available[T](
             if stop.is_set():
                 raise Stopping from error
             log.warning("unavailable, retrying: %r", error)
+            DATABASE_RETRIES.inc()
             heartbeat()  # Waiting for the database is normal, a restart would not help.
             await asyncio.sleep(retry_delay)

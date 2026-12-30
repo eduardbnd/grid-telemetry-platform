@@ -34,6 +34,8 @@ spec:
         - name: {{ $name }}
           image: "{{ $.Values.image.repository }}:{{ required "image.tag is required" $.Values.image.tag }}"
           command: [python, -m, grid_telemetry.{{ $name }}]
+          ports:
+            - {name: metrics, containerPort: 9000}
           env:
             - name: KAFKA_BOOTSTRAP
               value: {{ $.Values.kafkaBootstrap }}

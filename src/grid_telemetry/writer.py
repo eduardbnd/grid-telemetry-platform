@@ -6,12 +6,22 @@ import os
 import time
 from collections.abc import Awaitable, Callable
 
-from grid_telemetry.database import Stopping, create_pool, retry_until_available
+from prometheus_client import Counter
+
+from grid_telemetry.database import SAVE_SECONDS, Stopping, create_pool, retry_until_available
 from grid_telemetry.kafka import commit_batch, create_consumer, parse_message, total_lag
 from grid_telemetry.reading import Reading
-from grid_telemetry.service import configure_logging, heartbeat, stop_on_signal
+from grid_telemetry.service import (
+    configure_logging,
+    heartbeat,
+    start_metrics_server,
+    stop_on_signal,
+)
 
 log = logging.getLogger("writer")
+
+STORED = Counter("grid_readings_stored_total", "Readings written to the database")
+REPEATED = Counter("grid_readings_repeated_total", "Readings that were already in the database")
 
 INSERT = """
 INSERT INTO readings (site_id, ts, voltage_kv, current_a, frequency_hz,
@@ -47,6 +57,7 @@ async def store(
 
 async def main() -> None:
     configure_logging()
+    start_metrics_server()
     stop = stop_on_signal()
     pool = await create_pool()
     consumer = create_consumer("writer")
@@ -58,8 +69,12 @@ async def main() -> None:
             for name in ("site_id", "ts", "voltage_kv", "current_a", "frequency_hz",
                          "transformer_temp_c", "breaker_closed")
         ]
-        status = await pool.execute(INSERT, *columns)
-        return int(status.split()[-1])
+        with SAVE_SECONDS.time():
+            status = await pool.execute(INSERT, *columns)
+        count = int(status.split()[-1])
+        STORED.inc(count)
+        REPEATED.inc(len(readings) - count)
+        return count
 
     await consumer.start()
     log.info("started")

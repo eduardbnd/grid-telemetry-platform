@@ -9,13 +9,22 @@ from datetime import UTC, datetime, timedelta
 
 from aiokafka import AIOKafkaConsumer, AIOKafkaProducer
 from aiokafka.errors import KafkaError
+from prometheus_client import Counter
 
 from grid_telemetry.fault import COMMANDS_TOPIC
 from grid_telemetry.reading import Reading
-from grid_telemetry.service import configure_logging, heartbeat, stop_on_signal
+from grid_telemetry.service import (
+    configure_logging,
+    heartbeat,
+    start_metrics_server,
+    stop_on_signal,
+)
 from grid_telemetry.substation import FAULTS, Substation
 
 log = logging.getLogger("simulator")
+
+SENT = Counter("grid_readings_sent_total", "Readings confirmed by Kafka")
+SEND_RETRIES = Counter("grid_send_retries_total", "Readings that had to be sent again")
 
 Send = Callable[[Reading], Awaitable[None]]
 
@@ -33,11 +42,13 @@ async def send_until_acked(
         try:
             await send(reading)
             stats.acked += 1
+            SENT.inc()
             return
         except KafkaError:
             if stop.is_set():
                 return
             stats.retries += 1
+            SEND_RETRIES.inc()
             await asyncio.sleep(retry_delay)
 
 
@@ -89,6 +100,7 @@ async def report(stats: Stats, period: float = 5.0) -> None:
 
 async def main() -> None:
     configure_logging()
+    start_metrics_server()
     stop = stop_on_signal()
 
     sites = int(os.getenv("SITES", "1000"))

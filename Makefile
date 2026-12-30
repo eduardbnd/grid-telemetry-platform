@@ -5,8 +5,11 @@ KUBECTL := kubectl --context $(CONTEXT) --namespace $(NAMESPACE)
 HELM := helm --kube-context $(CONTEXT) --namespace $(NAMESPACE)
 
 STRIMZI_VERSION := 1.4.0
+PROMETHEUS_STACK_VERSION := 96.14.0
 
-.PHONY: cluster kafka secrets deploy start stop delete
+.PHONY: up cluster monitoring kafka secrets deploy grafana start stop delete
+
+up: cluster monitoring kafka deploy ## Create everything from scratch
 
 cluster: ## Create the cluster
 	k3d cluster create --config k8s/k3d.yaml
@@ -17,6 +20,14 @@ cluster: ## Create the cluster
 	kubectl --context $(CONTEXT) -n kube-system patch service kube-dns \
 		-p '{"spec":{"trafficDistribution":"PreferSameNode"}}'
 	kubectl --context $(CONTEXT) -n kube-system rollout status deploy/coredns --timeout=2m
+
+monitoring: ## Install Prometheus and Grafana
+	helm --kube-context $(CONTEXT) upgrade --install monitoring kube-prometheus-stack \
+		--repo https://prometheus-community.github.io/helm-charts --version $(PROMETHEUS_STACK_VERSION) \
+		--namespace monitoring --create-namespace -f k8s/monitoring.yaml --wait --timeout 10m
+
+grafana: ## Open Grafana at http://localhost:3000
+	kubectl --context $(CONTEXT) -n monitoring port-forward svc/monitoring-grafana 3000:80
 
 kafka: ## Install the Strimzi operator and a three-broker Kafka
 	$(HELM) upgrade --install strimzi oci://quay.io/strimzi-helm/strimzi-kafka-operator \
@@ -33,8 +44,9 @@ secrets: ## Copy the Telegram settings from .env to the cluster
 deploy: secrets ## Build the image and install the database and the services
 	$(KUBECTL) create configmap database-schema --from-file=db --dry-run=client -o yaml \
 		| $(KUBECTL) apply -f -
-	docker build -q -t grid-telemetry .
 	# The tag is the image ID, so pods restart only when the code has changed.
+	# Provenance data holds the build time and would change the ID on every build.
+	docker build -q --provenance=false -t grid-telemetry .
 	set -e; tag=$$(docker image inspect -f '{{.Id}}' grid-telemetry | cut -d: -f2 | cut -c1-12); \
 	docker tag grid-telemetry grid-telemetry:$$tag; \
 	k3d image import -c grid-telemetry grid-telemetry:$$tag; \

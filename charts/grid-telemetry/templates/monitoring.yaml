@@ -1,0 +1,20 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: services
+spec:
+  selector:
+    matchExpressions:
+      - {key: app, operator: In, values: {{ keys .Values.services | sortAlpha | toJson }}}
+  podTargetLabels: [app]
+  podMetricsEndpoints:
+    - port: metrics
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-dashboards
+  labels:
+    grafana_dashboard: "1"
+data:
+  {{- (.Files.Glob "dashboards/*.json").AsConfig | nindent 2 }}

@@ -53,6 +53,16 @@ spec:
       offsets.topic.replication.factor: 3
       transaction.state.log.replication.factor: 3
       transaction.state.log.min.isr: 2
+  extraMetrics: # Reports how far each consumer group is behind.
+    topicRegex: telemetry
+    groupRegex: ".*"
+    prometheusEndpoint: {}
+    resources:
+      requests:
+        cpu: 50m
+        memory: 256Mi
+      limits:
+        memory: 256Mi
   entityOperator:
     topicOperator:
       resources:
@@ -87,3 +97,14 @@ metadata:
 spec:
   partitions: 1
   replicas: 3
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: kafka-lag
+spec:
+  selector:
+    matchLabels:
+      strimzi.io/name: kafka-extra-metrics
+  podMetricsEndpoints:
+    - port: tcp-prometheus

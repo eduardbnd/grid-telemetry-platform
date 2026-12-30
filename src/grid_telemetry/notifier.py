@@ -10,12 +10,21 @@ from dataclasses import dataclass
 from datetime import datetime
 
 import asyncpg
+from prometheus_client import Counter
 
 from grid_telemetry.database import Stopping, create_pool, retry_until_available
-from grid_telemetry.service import configure_logging, heartbeat, stop_on_signal
+from grid_telemetry.service import (
+    configure_logging,
+    heartbeat,
+    start_metrics_server,
+    stop_on_signal,
+)
 from grid_telemetry.telegram import TelegramError, send_message
 
 log = logging.getLogger("notifier")
+
+MESSAGES = Counter("grid_telegram_messages_total", "Messages accepted by Telegram")
+TELEGRAM_ERRORS = Counter("grid_telegram_errors_total", "Failed attempts to send a message")
 
 POLL_SECONDS = 1
 MAX_DETAILED_LINES = 10
@@ -104,6 +113,7 @@ async def notify_once(
 
 async def main() -> None:
     configure_logging()
+    start_metrics_server()
     token, chat_id = os.getenv("TELEGRAM_BOT_TOKEN"), os.getenv("TELEGRAM_CHAT_ID")
     if not token or not chat_id:
         sys.exit("Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in the .env file")
@@ -131,9 +141,11 @@ async def main() -> None:
             try:
                 if count := await notify_once(fetch, send, mark_sent):
                     log.info("sent incidents=%d", count)
+                    MESSAGES.inc()
             except TelegramError as error:
                 # The incidents stay in the database and will be sent on a later attempt.
                 delay = error.retry_after
+                TELEGRAM_ERRORS.inc()
                 log.warning("telegram failed, retrying in %ss: %s", delay, error)
             try:
                 await asyncio.wait_for(stop.wait(), timeout=delay)

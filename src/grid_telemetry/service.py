@@ -2,8 +2,11 @@
 
 import asyncio
 import logging
+import os
 import signal
 from pathlib import Path
+
+from prometheus_client import disable_created_metrics, start_http_server
 
 HEARTBEAT_FILE = Path("/tmp/alive")
 
@@ -11,6 +14,12 @@ HEARTBEAT_FILE = Path("/tmp/alive")
 def configure_logging() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
     logging.getLogger("aiokafka").setLevel(logging.WARNING)
+
+
+def start_metrics_server() -> None:
+    """Serve metrics for Prometheus on /metrics."""
+    disable_created_metrics()
+    start_http_server(int(os.getenv("METRICS_PORT", "9000")))
 
 
 def heartbeat() -> None:
