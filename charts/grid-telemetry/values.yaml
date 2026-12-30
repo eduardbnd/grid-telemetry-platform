@@ -2,7 +2,8 @@ image:
   repository: grid-telemetry
   tag: "" # Set by "make deploy".
 
-kafkaBootstrap: kafka-kafka-bootstrap:9092
+kafkaBootstrap: kafka-kafka-bootstrap.grid.svc:9092 # Full name, KEDA runs in another namespace.
+prometheusUrl: http://monitoring-kube-prometheus-prometheus.monitoring.svc:9090
 
 database:
   image: timescale/timescaledb:2.32.3-pg18
@@ -23,18 +24,24 @@ services:
       limits: {cpu: "1", memory: 256Mi}
 
   writer:
-    replicas: 2
+    # Two pods survive the loss of a node. More than 12 would be idle: there are 12 partitions.
+    scaling: {min: 2, max: 12, lagPerPod: 2000}
     database: true
+    # Deliberately small, so that a laptop can produce enough load to need more pods.
+    # With 200m two pods handle 10,000 readings per second and scaling never starts.
     resources:
-      requests: {cpu: 100m, memory: 64Mi}
-      limits: {cpu: 200m, memory: 256Mi}
+      requests: {cpu: 50m, memory: 64Mi}
+      limits: {cpu: 50m, memory: 256Mi}
 
   detector:
-    replicas: 2
+    # Two pods survive the loss of a node. More than 12 would be idle: there are 12 partitions.
+    scaling: {min: 2, max: 12, lagPerPod: 2000}
     database: true
+    # Deliberately small, so that a laptop can produce enough load to need more pods.
+    # With 200m two pods handle 10,000 readings per second and scaling never starts.
     resources:
-      requests: {cpu: 100m, memory: 64Mi}
-      limits: {cpu: 200m, memory: 256Mi}
+      requests: {cpu: 50m, memory: 64Mi}
+      limits: {cpu: 50m, memory: 256Mi}
 
   notifier:
     replicas: 1

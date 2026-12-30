@@ -1,0 +1,47 @@
+{{- range $name, $service := .Values.services }}
+{{- with $service.scaling }}
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: {{ $name }}
+spec:
+  scaleTargetRef:
+    name: {{ $name }}
+  minReplicaCount: {{ .min }}
+  maxReplicaCount: {{ .max }}
+  pollingInterval: 5
+  triggers:
+    - name: lag
+      type: kafka
+      metadata:
+        bootstrapServers: {{ $.Values.kafkaBootstrap }}
+        consumerGroup: {{ $name }}
+        topic: telemetry
+        lagThreshold: {{ .lagPerPod | quote }}
+    - name: database_ready
+      type: prometheus
+      metadata:
+        serverAddress: {{ $.Values.prometheusUrl }}
+        query: sum(kube_pod_status_ready{namespace="{{ $.Release.Namespace }}", pod="database-0", condition="true"}) or vector(0)
+        threshold: "1"
+  advanced:
+    scalingModifiers:
+      # While the database is down the lag grows, but more pods would not help.
+      formula: "database_ready > 0 ? lag : 0"
+      target: {{ .lagPerPod | quote }}
+      metricType: AverageValue
+    horizontalPodAutoscalerConfig:
+      behavior:
+        # Every change makes Kafka divide the partitions again and pauses the group,
+        # so add pods in large steps and remove them only after a quiet period.
+        scaleUp:
+          stabilizationWindowSeconds: 0
+          policies:
+            - {type: Pods, value: 4, periodSeconds: 15}
+        scaleDown:
+          stabilizationWindowSeconds: 180
+          policies:
+            - {type: Pods, value: 4, periodSeconds: 60}
+{{- end }}
+{{- end }}

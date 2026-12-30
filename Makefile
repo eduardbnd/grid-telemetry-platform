@@ -10,10 +10,11 @@ PROMETHEUS_STACK_VERSION := 96.14.0
 PROMETHEUS_VERSION := v3.17.0-distroless
 LOKI_VERSION := 22.8.1
 ALLOY_VERSION := 1.17.0
+KEDA_VERSION := 2.21.2
 
-.PHONY: up cluster monitoring kafka secrets deploy grafana test test-alerts start stop delete
+.PHONY: up cluster monitoring kafka keda secrets deploy load-high load-normal grafana test test-alerts start stop delete
 
-up: cluster monitoring kafka deploy ## Create everything from scratch
+up: cluster monitoring kafka keda deploy ## Create everything from scratch
 
 cluster: ## Create the cluster
 	k3d cluster create --config k8s/k3d.yaml
@@ -44,6 +45,17 @@ kafka: ## Install the Strimzi operator and a three-broker Kafka
 	$(KUBECTL) wait kafka/kafka --for=condition=Ready --timeout=10m
 	$(KUBECTL) wait kafkatopic --all --for=condition=Ready --timeout=2m
 
+keda: ## Install the autoscaler
+	helm --kube-context $(CONTEXT) upgrade --install keda keda \
+		--repo https://kedacore.github.io/charts --version $(KEDA_VERSION) \
+		--namespace keda --create-namespace --wait
+
+load-high: ## Send ten times more readings
+	$(KUBECTL) set env deploy/simulator INTERVAL_SECONDS=0.1
+
+load-normal: ## Return to one reading per second from each substation
+	$(KUBECTL) set env deploy/simulator INTERVAL_SECONDS=1
+
 secrets: ## Copy the Telegram settings from .env to the cluster
 	@test -f .env || { echo "Copy .env.example to .env and fill it in"; exit 1; }
 	@for namespace in $(NAMESPACE) monitoring; do \
@@ -63,7 +75,7 @@ deploy: secrets ## Build the image and install the database and the services
 	docker tag grid-telemetry grid-telemetry:$$tag; \
 	k3d image import -c grid-telemetry grid-telemetry:$$tag; \
 	$(HELM) upgrade --install grid-telemetry charts/grid-telemetry \
-		--set image.tag=$$tag --wait --timeout 5m
+		--set image.tag=$$tag --force-conflicts --wait --timeout 3m
 
 test: test-alerts ## Run all tests
 	.venv/bin/pytest -q

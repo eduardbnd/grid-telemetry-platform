@@ -6,7 +6,9 @@ metadata:
   name: {{ $name }}
   labels: {app: {{ $name }}}
 spec:
+  {{- if not $service.scaling }}
   replicas: {{ $service.replicas }}
+  {{- end }}
   selector:
     matchLabels: {app: {{ $name }}}
   {{- if $service.singleton }}
@@ -52,13 +54,18 @@ spec:
           envFrom:
             - secretRef: {name: telegram}
           {{- end }}
+          # The service updates this file while it is working.
+          startupProbe:
+            exec:
+              command: [test, -f, /tmp/alive]
+            periodSeconds: 3
+            timeoutSeconds: 5
+            failureThreshold: 40
           livenessProbe:
-            # The service updates this file while it is working.
             exec:
               command: [sh, -c, "find /tmp/alive -newermt '-60 seconds' | grep -q ."]
-            initialDelaySeconds: 30
             periodSeconds: 20
-            timeoutSeconds: 5
+            timeoutSeconds: 10
           resources:
             {{- toYaml $service.resources | nindent 12 }}
           securityContext:

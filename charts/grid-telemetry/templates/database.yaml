@@ -63,6 +63,9 @@ spec:
       containers:
         - name: timescaledb
           image: {{ .Values.database.image }}
+          # Writer and Detector can grow to 24 pods with one connection each. The image
+          # picks a limit of about 25, which leaves no room for Notifier and Grafana.
+          args: [postgres, -c, max_connections=100]
           ports:
             - containerPort: 5432
           env:
