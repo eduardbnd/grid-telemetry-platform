@@ -112,6 +112,19 @@ services:
       KAFKA_BOOTSTRAP: kafka:9092
       DATABASE_URL: postgresql://grid:grid@timescaledb:5432/grid
 
+  notifier:
+    build: .
+    image: grid-telemetry
+    command: python -m grid_telemetry.notifier
+    depends_on:
+      timescaledb:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://grid:grid@timescaledb:5432/grid
+      # Read from the .env file, see .env.example.
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+
 volumes:
   kafka-data:
   db-data:

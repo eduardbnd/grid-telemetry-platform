@@ -1,4 +1,4 @@
-"""Command line tool that creates a fault on a simulated substation."""
+"""Command line tool that creates a fault on simulated substations."""
 
 import argparse
 import asyncio
@@ -14,8 +14,8 @@ COMMANDS_TOPIC = "simulator-commands"
 
 async def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("site_id", help="for example PS-0007")
     parser.add_argument("fault", choices=FAULTS)
+    parser.add_argument("site_ids", nargs="+", metavar="site_id", help="for example PS-0007")
     parser.add_argument("--seconds", type=int, default=30)
     args = parser.parse_args()
 
@@ -24,10 +24,13 @@ async def main() -> None:
     )
     await producer.start()
     try:
-        await producer.send_and_wait(COMMANDS_TOPIC, json.dumps(vars(args)).encode())
+        for site_id in args.site_ids:
+            command = {"site_id": site_id, "fault": args.fault, "seconds": args.seconds}
+            await producer.send(COMMANDS_TOPIC, json.dumps(command).encode())
+        await producer.flush()
     finally:
         await producer.stop()
-    print(f"{args.site_id}: {args.fault} for {args.seconds}s")
+    print(f"{args.fault} on {len(args.site_ids)} substation(s) for {args.seconds}s")
 
 
 if __name__ == "__main__":
