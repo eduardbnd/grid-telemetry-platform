@@ -10,9 +10,11 @@ PROMETHEUS_STACK_VERSION := 96.14.0
 PROMETHEUS_VERSION := v3.17.0-distroless
 LOKI_VERSION := 22.8.1
 ALLOY_VERSION := 1.17.0
+KUBECONFORM_VERSION := v0.8.0
+CRD_SCHEMAS := https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json
 KEDA_VERSION := 2.21.2
 
-.PHONY: up cluster monitoring kafka keda secrets deploy load-high load-normal grafana test test-alerts start stop delete
+.PHONY: up cluster monitoring kafka keda secrets deploy load-high load-normal grafana test test-alerts test-manifests start stop delete
 
 up: cluster monitoring kafka keda deploy ## Create everything from scratch
 
@@ -77,12 +79,18 @@ deploy: secrets ## Build the image and install the database and the services
 	$(HELM) upgrade --install grid-telemetry charts/grid-telemetry \
 		--set image.tag=$$tag --force-conflicts --wait --timeout 3m
 
-test: test-alerts ## Run all tests
+test: test-alerts test-manifests ## Run all tests
 	.venv/bin/pytest -q
 
 test-alerts: ## Check the alert rules on made-up data
 	docker run --rm -v "$(CURDIR):/repo:ro" --entrypoint promtool \
 		prom/prometheus:$(PROMETHEUS_VERSION) test rules /repo/tests/alerts_test.yaml
+
+test-manifests: ## Check the chart and the Kafka manifests against Kubernetes schemas
+	helm lint charts/grid-telemetry --set image.tag=test
+	{ helm template grid-telemetry charts/grid-telemetry --set image.tag=test; echo "---"; cat k8s/kafka.yaml; } \
+		| docker run --rm -i ghcr.io/yannh/kubeconform:$(KUBECONFORM_VERSION) -strict -summary \
+			-schema-location default -schema-location '$(CRD_SCHEMAS)' -ignore-missing-schemas
 
 start: ## Start a stopped cluster
 	k3d cluster start grid-telemetry
