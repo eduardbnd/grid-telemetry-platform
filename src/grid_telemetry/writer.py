@@ -6,12 +6,10 @@ import os
 import time
 from collections.abc import Awaitable, Callable
 
-from aiokafka import AIOKafkaConsumer
-
 from grid_telemetry.database import Stopping, create_pool, retry_until_available
-from grid_telemetry.kafka import commit_batch, parse_message, total_lag
+from grid_telemetry.kafka import commit_batch, create_consumer, parse_message, total_lag
 from grid_telemetry.reading import Reading
-from grid_telemetry.service import configure_logging, stop_on_signal
+from grid_telemetry.service import configure_logging, heartbeat, stop_on_signal
 
 log = logging.getLogger("writer")
 
@@ -51,16 +49,8 @@ async def main() -> None:
     configure_logging()
     stop = stop_on_signal()
     pool = await create_pool()
-    consumer = AIOKafkaConsumer(
-        os.getenv("KAFKA_TOPIC", "telemetry"),
-        bootstrap_servers=os.getenv("KAFKA_BOOTSTRAP", "localhost:29092"),
-        group_id="writer",
-        enable_auto_commit=False,
-        auto_offset_reset="earliest",
-        # Let the broker collect up to 200 ms of data, so batches are not tiny.
-        fetch_min_bytes=64 * 1024,
-        fetch_max_wait_ms=200,
-    )
+    consumer = create_consumer("writer")
+    consumer.subscribe([os.getenv("KAFKA_TOPIC", "telemetry")])
 
     async def insert(readings: list[Reading]) -> int:
         columns = [
@@ -77,6 +67,7 @@ async def main() -> None:
     last_report = time.monotonic()
     try:
         while not stop.is_set():
+            heartbeat()
             batch = await consumer.getmany(timeout_ms=1000, max_records=5000)
             if batch:
                 readings = parse([m for messages in batch.values() for m in messages])

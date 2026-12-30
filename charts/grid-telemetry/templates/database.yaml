@@ -1,0 +1,82 @@
+{{- /* Generate the password once and reuse it on every upgrade. */ -}}
+{{- $existing := lookup "v1" "Secret" .Release.Namespace "database" }}
+{{- $password := randAlphaNum 24 }}
+{{- if $existing }}
+{{- $password = index $existing.data "password" | b64dec }}
+{{- end }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: database
+  annotations:
+    # The data volume outlives the release, so its password must too.
+    helm.sh/resource-policy: keep
+stringData:
+  password: {{ $password }}
+  url: postgresql://grid:{{ $password }}@database:5432/grid
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: database
+spec:
+  clusterIP: None
+  selector: {app: database}
+  ports:
+    - port: 5432
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: database
+spec:
+  serviceName: database
+  replicas: 1
+  selector:
+    matchLabels: {app: database}
+  template:
+    metadata:
+      labels: {app: database}
+    spec:
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: timescaledb
+          image: {{ .Values.database.image }}
+          ports:
+            - containerPort: 5432
+          env:
+            - {name: POSTGRES_USER, value: grid}
+            - {name: POSTGRES_DB, value: grid}
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: database, key: password}
+          startupProbe:
+            exec: &ready
+              command: [pg_isready, -h, 127.0.0.1, -U, grid]
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            exec: *ready
+            periodSeconds: 5
+          livenessProbe:
+            exec: *ready
+            periodSeconds: 20
+            timeoutSeconds: 5
+          resources:
+            {{- toYaml .Values.database.resources | nindent 12 }}
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/postgresql}
+            # These scripts run once, when the volume is empty.
+            - {name: schema, mountPath: /docker-entrypoint-initdb.d/100-schema.sql, subPath: schema.sql}
+            - {name: schema, mountPath: /docker-entrypoint-initdb.d/200-incidents.sql, subPath: incidents.sql}
+      volumes:
+        - name: schema
+          configMap: {name: database-schema}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: {{ .Values.database.storage }}

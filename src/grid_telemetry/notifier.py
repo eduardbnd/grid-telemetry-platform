@@ -12,7 +12,7 @@ from datetime import datetime
 import asyncpg
 
 from grid_telemetry.database import Stopping, create_pool, retry_until_available
-from grid_telemetry.service import configure_logging, stop_on_signal
+from grid_telemetry.service import configure_logging, heartbeat, stop_on_signal
 from grid_telemetry.telegram import TelegramError, send_message
 
 log = logging.getLogger("notifier")
@@ -126,6 +126,7 @@ async def main() -> None:
     log.info("started")
     try:
         while not stop.is_set():
+            heartbeat()
             delay = POLL_SECONDS
             try:
                 if count := await notify_once(fetch, send, mark_sent):

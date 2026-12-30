@@ -3,11 +3,19 @@
 import asyncio
 import logging
 import signal
+from pathlib import Path
+
+HEARTBEAT_FILE = Path("/tmp/alive")
 
 
 def configure_logging() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
-    logging.getLogger("aiokafka").setLevel(logging.CRITICAL)
+    logging.getLogger("aiokafka").setLevel(logging.WARNING)
+
+
+def heartbeat() -> None:
+    """Tell the Kubernetes liveness probe that the service is not stuck."""
+    HEARTBEAT_FILE.touch()
 
 
 def stop_on_signal() -> asyncio.Event:

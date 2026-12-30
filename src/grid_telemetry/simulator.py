@@ -12,7 +12,7 @@ from aiokafka.errors import KafkaError
 
 from grid_telemetry.fault import COMMANDS_TOPIC
 from grid_telemetry.reading import Reading
-from grid_telemetry.service import configure_logging, stop_on_signal
+from grid_telemetry.service import configure_logging, heartbeat, stop_on_signal
 from grid_telemetry.substation import FAULTS, Substation
 
 log = logging.getLogger("simulator")
@@ -80,6 +80,7 @@ async def listen_for_faults(consumer: AIOKafkaConsumer, substations: dict[str, S
 async def report(stats: Stats, period: float = 5.0) -> None:
     previous = 0
     while True:
+        heartbeat()
         await asyncio.sleep(period)
         rate = (stats.acked - previous) / period
         previous = stats.acked

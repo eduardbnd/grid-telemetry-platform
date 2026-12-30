@@ -8,12 +8,12 @@ import time
 from datetime import UTC, datetime
 
 import asyncpg
-from aiokafka import AIOKafkaConsumer, ConsumerRebalanceListener
+from aiokafka import ConsumerRebalanceListener
 
 from grid_telemetry.database import Stopping, create_pool, retry_until_available
-from grid_telemetry.kafka import commit_batch, parse_message, total_lag
+from grid_telemetry.kafka import commit_batch, create_consumer, parse_message, total_lag
 from grid_telemetry.rules import Closed, Detector, Event, Opened, SiteState
-from grid_telemetry.service import configure_logging, stop_on_signal
+from grid_telemetry.service import configure_logging, heartbeat, stop_on_signal
 
 log = logging.getLogger("detector")
 
@@ -111,14 +111,7 @@ async def main() -> None:
     pool = await create_pool()
     detector = Detector()
     ownership = Ownership()
-    consumer = AIOKafkaConsumer(
-        bootstrap_servers=os.getenv("KAFKA_BOOTSTRAP", "localhost:29092"),
-        group_id="detector",
-        enable_auto_commit=False,
-        auto_offset_reset="earliest",
-        fetch_min_bytes=64 * 1024,
-        fetch_max_wait_ms=200,
-    )
+    consumer = create_consumer("detector")
     consumer.subscribe([os.getenv("KAFKA_TOPIC", "telemetry")], listener=ownership)
 
     async def process(batch: dict) -> int:
@@ -155,6 +148,7 @@ async def main() -> None:
     last_report = time.monotonic()
     try:
         while not stop.is_set():
+            heartbeat()
             batch = await consumer.getmany(timeout_ms=1000, max_records=5000)
             async with ownership.lock:
                 batch = {tp: m for tp, m in batch.items() if tp in ownership.partitions}

@@ -1,0 +1,46 @@
+image:
+  repository: grid-telemetry
+  tag: "" # Set by "make deploy".
+
+kafkaBootstrap: kafka-kafka-bootstrap:9092
+
+database:
+  image: timescale/timescaledb:2.32.3-pg18
+  storage: 10Gi
+  resources:
+    requests: {cpu: 200m, memory: 512Mi}
+    limits: {memory: 1Gi}
+
+services:
+  simulator:
+    replicas: 1
+    singleton: true # Two copies would send duplicate readings.
+    env:
+      SITES: "1000"
+      INTERVAL_SECONDS: "1"
+    resources:
+      requests: {cpu: 100m, memory: 64Mi}
+      limits: {cpu: "1", memory: 256Mi}
+
+  writer:
+    replicas: 2
+    database: true
+    resources:
+      requests: {cpu: 100m, memory: 64Mi}
+      limits: {cpu: 200m, memory: 256Mi}
+
+  detector:
+    replicas: 2
+    database: true
+    resources:
+      requests: {cpu: 100m, memory: 64Mi}
+      limits: {cpu: 200m, memory: 256Mi}
+
+  notifier:
+    replicas: 1
+    singleton: true # Two copies would send duplicate messages.
+    database: true
+    telegram: true
+    resources:
+      requests: {cpu: 50m, memory: 64Mi}
+      limits: {cpu: 200m, memory: 128Mi}

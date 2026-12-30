@@ -1,0 +1,71 @@
+{{- range $name, $service := .Values.services }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels: {app: {{ $name }}}
+spec:
+  replicas: {{ $service.replicas }}
+  selector:
+    matchLabels: {app: {{ $name }}}
+  {{- if $service.singleton }}
+  strategy:
+    type: Recreate
+  {{- end }}
+  template:
+    metadata:
+      labels: {app: {{ $name }}}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+      topologySpreadConstraints:
+        - topologyKey: kubernetes.io/hostname
+          maxSkew: 1
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {app: {{ $name }}}
+      # Move to another node 10 seconds after this one is declared dead, not after 5 minutes.
+      tolerations:
+        - {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 10}
+        - {key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 10}
+      containers:
+        - name: {{ $name }}
+          image: "{{ $.Values.image.repository }}:{{ required "image.tag is required" $.Values.image.tag }}"
+          command: [python, -m, grid_telemetry.{{ $name }}]
+          env:
+            - name: KAFKA_BOOTSTRAP
+              value: {{ $.Values.kafkaBootstrap }}
+            {{- range $key, $value := $service.env }}
+            - name: {{ $key }}
+              value: {{ $value | quote }}
+            {{- end }}
+            {{- if $service.database }}
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef: {name: database, key: url}
+            {{- end }}
+          {{- if $service.telegram }}
+          envFrom:
+            - secretRef: {name: telegram}
+          {{- end }}
+          livenessProbe:
+            # The service updates this file while it is working.
+            exec:
+              command: [sh, -c, "find /tmp/alive -newermt '-60 seconds' | grep -q ."]
+            initialDelaySeconds: 30
+            periodSeconds: 20
+            timeoutSeconds: 5
+          resources:
+            {{- toYaml $service.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: tmp
+          emptyDir: {}
+{{- end }}

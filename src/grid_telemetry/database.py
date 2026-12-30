@@ -7,6 +7,8 @@ from collections.abc import Awaitable, Callable
 
 import asyncpg
 
+from grid_telemetry.service import heartbeat
+
 log = logging.getLogger("database")
 
 # Errors that go away when the database comes back. Anything else is a bug and
@@ -44,4 +46,5 @@ async def retry_until_available[T](
             if stop.is_set():
                 raise Stopping from error
             log.warning("unavailable, retrying: %r", error)
+            heartbeat()  # Waiting for the database is normal, a restart would not help.
             await asyncio.sleep(retry_delay)

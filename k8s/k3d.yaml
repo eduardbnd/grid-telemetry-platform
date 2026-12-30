@@ -14,3 +14,6 @@ options:
       # Keep workloads off the control plane, so any agent can be switched off safely.
       - arg: --node-taint=node-role.kubernetes.io/control-plane:NoSchedule
         nodeFilters: [server:*]
+      # Declare a silent node dead after 20 seconds instead of 50, so its pods move sooner.
+      - arg: --kube-controller-manager-arg=node-monitor-grace-period=20s
+        nodeFilters: [server:*]
