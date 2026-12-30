@@ -6,10 +6,10 @@ import os
 import time
 from collections.abc import Awaitable, Callable
 
-import asyncpg
 from aiokafka import AIOKafkaConsumer
-from aiokafka.errors import CommitFailedError, IllegalStateError
 
+from grid_telemetry.database import Stopping, create_pool, retry_until_available
+from grid_telemetry.kafka import commit_batch, parse_message, total_lag
 from grid_telemetry.reading import Reading
 from grid_telemetry.service import configure_logging, stop_on_signal
 
@@ -23,28 +23,12 @@ SELECT * FROM unnest($1::text[], $2::timestamptz[], $3::float8[], $4::float8[],
 ON CONFLICT (site_id, ts) DO NOTHING
 """
 
-# Errors that go away when the database comes back. Anything else is a bug and
-# must stop the service instead of being retried forever.
-DATABASE_UNAVAILABLE = (
-    OSError,
-    asyncpg.InterfaceError,
-    asyncpg.PostgresConnectionError,
-    asyncpg.OperatorInterventionError,
-    asyncpg.InsufficientResourcesError,
-)
-
 Insert = Callable[[list[Reading]], Awaitable[int]]
 Commit = Callable[[], Awaitable[None]]
 
 
 def parse(messages: list) -> list[Reading]:
-    readings = []
-    for m in messages:
-        try:
-            readings.append(Reading.from_json(m.value))
-        except (ValueError, TypeError, KeyError) as error:
-            log.error("skipped bad message partition=%d offset=%d: %r", m.partition, m.offset, error)
-    return readings
+    return [reading for m in messages if (reading := parse_message(m))]
 
 
 async def store(
@@ -55,15 +39,10 @@ async def store(
     retry_delay: float = 1.0,
 ) -> int:
     """Insert first, commit second: a crash in between causes a repeat, not a loss."""
-    while True:
-        try:
-            inserted = await insert(readings)
-            break
-        except DATABASE_UNAVAILABLE as error:
-            if stop.is_set():
-                return 0
-            log.warning("database unavailable, retrying: %r", error)
-            await asyncio.sleep(retry_delay)
+    try:
+        inserted = await retry_until_available(lambda: insert(readings), stop, retry_delay)
+    except Stopping:
+        return 0
     await commit()
     return inserted
 
@@ -71,14 +50,7 @@ async def store(
 async def main() -> None:
     configure_logging()
     stop = stop_on_signal()
-
-    pool = await asyncpg.create_pool(
-        os.getenv("DATABASE_URL", "postgresql://grid:grid@localhost:5432/grid"),
-        min_size=0,
-        max_size=1,
-        timeout=5,
-        command_timeout=30,
-    )
+    pool = await create_pool()
     consumer = AIOKafkaConsumer(
         os.getenv("KAFKA_TOPIC", "telemetry"),
         bootstrap_servers=os.getenv("KAFKA_BOOTSTRAP", "localhost:29092"),
@@ -107,26 +79,16 @@ async def main() -> None:
         while not stop.is_set():
             batch = await consumer.getmany(timeout_ms=1000, max_records=5000)
             if batch:
-                offsets = {tp: messages[-1].offset + 1 for tp, messages in batch.items()}
                 readings = parse([m for messages in batch.values() for m in messages])
-
-                async def commit() -> None:
-                    try:
-                        await consumer.commit(offsets)
-                    except (CommitFailedError, IllegalStateError):
-                        # Another writer took over these partitions. It will read the
-                        # batch again, and the primary key will drop the repeats.
-                        log.warning("partitions were reassigned before the commit")
-
-                inserted += await store(readings, insert, commit, stop)
+                inserted += await store(
+                    readings, insert, lambda: commit_batch(consumer, batch), stop
+                )
                 received += len(readings)
 
             if time.monotonic() - last_report >= 5:
                 last_report = time.monotonic()
-                lag = 0
-                for tp in consumer.assignment():
-                    lag += (consumer.highwater(tp) or 0) - await consumer.position(tp)
-                log.info("received=%d inserted=%d lag=%d", received, inserted, max(lag, 0))
+                lag = await total_lag(consumer)
+                log.info("received=%d inserted=%d lag=%d", received, inserted, lag)
     finally:
         await consumer.stop()
         await pool.close()

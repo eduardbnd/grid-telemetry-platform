@@ -1,17 +1,19 @@
 """Simulates many substations and sends their readings to Kafka."""
 
 import asyncio
+import json
 import logging
 import os
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 
-from aiokafka import AIOKafkaProducer
+from aiokafka import AIOKafkaConsumer, AIOKafkaProducer
 from aiokafka.errors import KafkaError
 
+from grid_telemetry.fault import COMMANDS_TOPIC
 from grid_telemetry.reading import Reading
 from grid_telemetry.service import configure_logging, stop_on_signal
-from grid_telemetry.substation import Substation
+from grid_telemetry.substation import FAULTS, Substation
 
 log = logging.getLogger("simulator")
 
@@ -54,8 +56,25 @@ async def run_substation(
         delay = (ts - datetime.now(UTC)).total_seconds()
         if delay > 0:
             await asyncio.sleep(delay)
-        await send_until_acked(send, substation.read(ts), stats, stop)
+        if reading := substation.read(ts):
+            await send_until_acked(send, reading, stats, stop)
         ts += interval
+
+
+async def listen_for_faults(consumer: AIOKafkaConsumer, substations: dict[str, Substation]) -> None:
+    async for message in consumer:
+        try:
+            command = json.loads(message.value)
+            substation = substations[command["site_id"]]
+            seconds = command["seconds"]
+            if command["fault"] not in FAULTS:
+                raise ValueError(command["fault"])
+            until = datetime.now(UTC) + timedelta(seconds=seconds)
+        except (ValueError, TypeError, KeyError) as error:
+            log.error("ignored bad command: %r", error)
+            continue
+        substation.inject(command["fault"], until)
+        log.info("fault %s on %s for %ss", command["fault"], substation.site_id, seconds)
 
 
 async def report(stats: Stats, period: float = 5.0) -> None:
@@ -75,8 +94,12 @@ async def main() -> None:
     interval = timedelta(seconds=float(os.getenv("INTERVAL_SECONDS", "1")))
     topic = os.getenv("KAFKA_TOPIC", "telemetry")
 
+    bootstrap = os.getenv("KAFKA_BOOTSTRAP", "localhost:29092")
+    substations = [Substation(n + 1) for n in range(sites)]
+
+    commands = AIOKafkaConsumer(COMMANDS_TOPIC, bootstrap_servers=bootstrap)
     producer = AIOKafkaProducer(
-        bootstrap_servers=os.getenv("KAFKA_BOOTSTRAP", "localhost:29092"),
+        bootstrap_servers=bootstrap,
         acks="all",
         linger_ms=20,
         request_timeout_ms=10_000,
@@ -87,19 +110,25 @@ async def main() -> None:
 
     stats = Stats()
     await producer.start()
+    await commands.start()
     log.info("started sites=%d interval=%ss", sites, interval.total_seconds())
-    reporter = asyncio.create_task(report(stats))
+    background = [
+        asyncio.create_task(report(stats)),
+        asyncio.create_task(listen_for_faults(commands, {s.site_id: s for s in substations})),
+    ]
     start = datetime.now(UTC)
     try:
         async with asyncio.TaskGroup() as group:
-            for n in range(sites):
+            for n, substation in enumerate(substations):
                 # Spread the substations evenly so they do not all send at the same moment.
                 first_ts = start + interval * n / sites
                 group.create_task(
-                    run_substation(Substation(n + 1), first_ts, interval, send, stats, stop)
+                    run_substation(substation, first_ts, interval, send, stats, stop)
                 )
     finally:
-        reporter.cancel()
+        for task in background:
+            task.cancel()
+        await commands.stop()
         await producer.stop()
         log.info("stopped acked=%d retries=%d", stats.acked, stats.retries)
 

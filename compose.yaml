@@ -43,15 +43,17 @@ services:
       kafka:
         condition: service_healthy
     command:
-      - /opt/kafka/bin/kafka-topics.sh
-      - --bootstrap-server=kafka:9092
-      - --create
-      - --if-not-exists
-      - --topic=telemetry
-      - --partitions=12
-      - --replication-factor=1
-      - --config=retention.ms=86400000
-      - --config=retention.bytes=536870912
+      - sh
+      - -ec
+      - |
+        cd /opt/kafka/bin
+        # LogAppendTime: the broker stamps each message with the time it arrived.
+        ./kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists \
+          --topic telemetry --partitions 12 --replication-factor 1 \
+          --config message.timestamp.type=LogAppendTime \
+          --config retention.ms=86400000 --config retention.bytes=536870912
+        ./kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists \
+          --topic simulator-commands --partitions 1 --replication-factor 1
 
   simulator:
     build: .
@@ -77,6 +79,7 @@ services:
       - db-data:/var/lib/postgresql
       # Runs once, when the volume is empty.
       - ./db/schema.sql:/docker-entrypoint-initdb.d/100-schema.sql:ro
+      - ./db/incidents.sql:/docker-entrypoint-initdb.d/200-incidents.sql:ro
     healthcheck:
       test: pg_isready -h 127.0.0.1 -U grid
       interval: 5s
@@ -87,6 +90,19 @@ services:
     build: .
     image: grid-telemetry
     command: python -m grid_telemetry.writer
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+      timescaledb:
+        condition: service_healthy
+    environment:
+      KAFKA_BOOTSTRAP: kafka:9092
+      DATABASE_URL: postgresql://grid:grid@timescaledb:5432/grid
+
+  detector:
+    build: .
+    image: grid-telemetry
+    command: python -m grid_telemetry.detector
     depends_on:
       kafka-init:
         condition: service_completed_successfully
