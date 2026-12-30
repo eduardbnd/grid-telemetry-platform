@@ -3,11 +3,15 @@ CONTEXT := k3d-grid-telemetry
 NAMESPACE := grid
 KUBECTL := kubectl --context $(CONTEXT) --namespace $(NAMESPACE)
 HELM := helm --kube-context $(CONTEXT) --namespace $(NAMESPACE)
+HELM_MONITORING := helm --kube-context $(CONTEXT) --namespace monitoring upgrade --install
 
 STRIMZI_VERSION := 1.4.0
 PROMETHEUS_STACK_VERSION := 96.14.0
+PROMETHEUS_VERSION := v3.17.0-distroless
+LOKI_VERSION := 22.8.1
+ALLOY_VERSION := 1.17.0
 
-.PHONY: up cluster monitoring kafka secrets deploy grafana start stop delete
+.PHONY: up cluster monitoring kafka secrets deploy grafana test test-alerts start stop delete
 
 up: cluster monitoring kafka deploy ## Create everything from scratch
 
@@ -21,10 +25,14 @@ cluster: ## Create the cluster
 		-p '{"spec":{"trafficDistribution":"PreferSameNode"}}'
 	kubectl --context $(CONTEXT) -n kube-system rollout status deploy/coredns --timeout=2m
 
-monitoring: ## Install Prometheus and Grafana
-	helm --kube-context $(CONTEXT) upgrade --install monitoring kube-prometheus-stack \
+monitoring: secrets ## Install Prometheus, Alertmanager, Grafana, Loki and Alloy
+	$(HELM_MONITORING) loki loki --repo https://grafana-community.github.io/helm-charts \
+		--version $(LOKI_VERSION) -f k8s/loki.yaml
+	$(HELM_MONITORING) alloy alloy --repo https://grafana.github.io/helm-charts \
+		--version $(ALLOY_VERSION) -f k8s/alloy.yaml
+	$(HELM_MONITORING) monitoring kube-prometheus-stack \
 		--repo https://prometheus-community.github.io/helm-charts --version $(PROMETHEUS_STACK_VERSION) \
-		--namespace monitoring --create-namespace -f k8s/monitoring.yaml --wait --timeout 10m
+		-f k8s/monitoring.yaml --wait --timeout 10m
 
 grafana: ## Open Grafana at http://localhost:3000
 	kubectl --context $(CONTEXT) -n monitoring port-forward svc/monitoring-grafana 3000:80
@@ -38,8 +46,12 @@ kafka: ## Install the Strimzi operator and a three-broker Kafka
 
 secrets: ## Copy the Telegram settings from .env to the cluster
 	@test -f .env || { echo "Copy .env.example to .env and fill it in"; exit 1; }
-	@$(KUBECTL) create secret generic telegram --from-env-file=.env --dry-run=client -o yaml \
-		| $(KUBECTL) apply -f -
+	@for namespace in $(NAMESPACE) monitoring; do \
+		kubectl create namespace $$namespace --dry-run=client -o yaml \
+			| kubectl --context $(CONTEXT) apply -f -; \
+		kubectl create secret generic telegram --from-env-file=.env -n $$namespace --dry-run=client -o yaml \
+			| kubectl --context $(CONTEXT) apply -f -; \
+	done
 
 deploy: secrets ## Build the image and install the database and the services
 	$(KUBECTL) create configmap database-schema --from-file=db --dry-run=client -o yaml \
@@ -52,6 +64,13 @@ deploy: secrets ## Build the image and install the database and the services
 	k3d image import -c grid-telemetry grid-telemetry:$$tag; \
 	$(HELM) upgrade --install grid-telemetry charts/grid-telemetry \
 		--set image.tag=$$tag --wait --timeout 5m
+
+test: test-alerts ## Run all tests
+	.venv/bin/pytest -q
+
+test-alerts: ## Check the alert rules on made-up data
+	docker run --rm -v "$(CURDIR):/repo:ro" --entrypoint promtool \
+		prom/prometheus:$(PROMETHEUS_VERSION) test rules /repo/tests/alerts_test.yaml
 
 start: ## Start a stopped cluster
 	k3d cluster start grid-telemetry

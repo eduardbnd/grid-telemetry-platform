@@ -1,0 +1,33 @@
+# Alerts about the platform itself. Faults on substations are reported by Notifier.
+groups:
+  - name: platform
+    rules:
+      - alert: DatabaseDown
+        expr: (sum(kube_pod_status_ready{namespace="grid", pod="database-0", condition="true"}) or vector(0)) < 1
+        for: 1m
+        annotations:
+          summary: The database is down. Readings wait in Kafka, substation alerts are delayed.
+
+      - alert: KafkaBrokerDown
+        expr: (sum(kube_pod_status_ready{namespace="grid", pod=~"kafka-broker-.*", condition="true"}) or vector(0)) < 3
+        for: 2m
+        annotations:
+          summary: "Only {{ $value }} of 3 Kafka brokers are ready."
+
+      - alert: ConsumerLagHigh
+        expr: sum by (consumergroup) (kafka_consumergroup_lag{topic="telemetry"}) > 30000
+        for: 2m
+        annotations:
+          summary: "{{ $labels.consumergroup }} cannot keep up: {{ $value }} readings are waiting."
+
+      # Detector cannot see this case, because it compares substations with each other.
+      - alert: NoReadings
+        expr: (sum(increase(kafka_topic_partition_current_offset{topic="telemetry"}[1m])) or vector(0)) == 0
+        for: 30s
+        annotations:
+          summary: No readings are arriving from any substation.
+
+      - alert: PodCrashLooping
+        expr: increase(kube_pod_container_status_restarts_total{namespace="grid"}[10m]) > 3
+        annotations:
+          summary: "{{ $labels.pod }} keeps restarting."

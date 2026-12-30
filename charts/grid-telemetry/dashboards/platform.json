@@ -900,6 +900,43 @@
           "sort": "desc"
         }
       }
+    },
+    {
+      "id": 100,
+      "type": "logs",
+      "title": "Warnings and errors",
+      "description": "From every pod in the platform, including deleted ones",
+      "gridPos": {
+        "x": 0,
+        "y": 19,
+        "w": 24,
+        "h": 10
+      },
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "{namespace=\"grid\"} |~ \"WARN|ERROR|FATAL|CRITICAL\" | line_format \"{{.app}} | {{__line__}}\"",
+          "queryType": "range",
+          "maxLines": 200
+        }
+      ],
+      "options": {
+        "showTime": true,
+        "showLabels": false,
+        "showCommonLabels": false,
+        "wrapLogMessage": false,
+        "sortOrder": "Descending",
+        "enableLogDetails": true,
+        "dedupStrategy": "none"
+      }
     }
   ],
   "links": [

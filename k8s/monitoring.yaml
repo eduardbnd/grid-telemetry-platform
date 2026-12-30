@@ -2,6 +2,7 @@
 prometheus:
   prometheusSpec:
     scrapeInterval: 10s
+    evaluationInterval: 10s
     retention: 2d
     # Pick up monitors from every namespace, not only those installed by this chart.
     podMonitorSelectorNilUsesHelmValues: false
@@ -22,6 +23,8 @@ grafana:
   sidecar:
     datasources:
       searchNamespace: ALL
+  additionalDataSources:
+    - {name: Loki, uid: loki, type: loki, url: "http://loki.monitoring.svc:3100"}
   grafana.ini:
     # Reachable only through a local port-forward, so viewing needs no login.
     auth.anonymous: {enabled: true, org_role: Viewer}
@@ -30,7 +33,35 @@ grafana:
     limits: {memory: 512Mi}
 
 defaultRules: {create: false}
-alertmanager: {enabled: false}
+
+alertmanager:
+  alertmanagerSpec:
+    secrets: [telegram] # Mounted as files, so the token never appears in the config.
+    resources:
+      requests: {cpu: 10m, memory: 32Mi}
+      limits: {memory: 128Mi}
+  config:
+    route:
+      receiver: telegram
+      group_by: [alertname]
+      group_wait: 10s
+      group_interval: 1m
+      repeat_interval: 4h
+      routes: []
+    inhibit_rules:
+      # Without the database nobody can keep up, so one message is enough.
+      - source_matchers: [alertname = DatabaseDown]
+        target_matchers: [alertname = ConsumerLagHigh]
+    receivers:
+      - name: telegram
+        telegram_configs:
+          - bot_token_file: /etc/alertmanager/secrets/telegram/TELEGRAM_BOT_TOKEN
+            chat_id_file: /etc/alertmanager/secrets/telegram/TELEGRAM_CHAT_ID
+            parse_mode: "" # Plain text.
+            message: |-
+              {{ range .Alerts.Firing }}🟠 PLATFORM: {{ .Annotations.summary }}
+              {{ end }}{{ range .Alerts.Resolved }}🔵 PLATFORM, resolved: {{ .Labels.alertname }}
+              {{ end }}
 
 # The nodes are containers on one machine, and k3s runs its control plane in one process.
 nodeExporter: {enabled: false}

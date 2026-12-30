@@ -1,0 +1,61 @@
+# Run with "make test-alerts".
+rule_files: [../charts/grid-telemetry/alerts.yaml]
+evaluation_interval: 10s
+
+tests:
+  - name: a healthy platform is quiet
+    interval: 10s
+    input_series: &healthy
+      - {series: 'kube_pod_status_ready{namespace="grid",pod="database-0",condition="true"}', values: 1x60}
+      - {series: 'kube_pod_status_ready{namespace="grid",pod="kafka-broker-0",condition="true"}', values: 1x60}
+      - {series: 'kube_pod_status_ready{namespace="grid",pod="kafka-broker-1",condition="true"}', values: 1x60}
+      - {series: 'kube_pod_status_ready{namespace="grid",pod="kafka-broker-2",condition="true"}', values: 1x60}
+      - {series: 'kafka_topic_partition_current_offset{topic="telemetry",partition="0"}', values: 0+10000x60}
+      - {series: 'kafka_consumergroup_lag{topic="telemetry",consumergroup="writer",partition="0"}', values: 200x60}
+      - {series: 'kube_pod_container_status_restarts_total{namespace="grid",pod="writer-1"}', values: 2x60}
+    alert_rule_test:
+      - {eval_time: 9m, alertname: DatabaseDown, exp_alerts: []}
+      - {eval_time: 9m, alertname: KafkaBrokerDown, exp_alerts: []}
+      - {eval_time: 9m, alertname: ConsumerLagHigh, exp_alerts: []}
+      - {eval_time: 9m, alertname: NoReadings, exp_alerts: []}
+      - {eval_time: 9m, alertname: PodCrashLooping, exp_alerts: []}
+
+  - name: every failure is reported, but not before its time
+    interval: 10s
+    input_series:
+      # Everything breaks at minute 2. The database pod disappears completely.
+      - {series: 'kube_pod_status_ready{namespace="grid",pod="database-0",condition="true"}', values: 1x12 _x48}
+      - {series: 'kube_pod_status_ready{namespace="grid",pod="kafka-broker-0",condition="true"}', values: 1x60}
+      - {series: 'kube_pod_status_ready{namespace="grid",pod="kafka-broker-1",condition="true"}', values: 1x60}
+      - {series: 'kube_pod_status_ready{namespace="grid",pod="kafka-broker-2",condition="true"}', values: 1x12 0x48}
+      - {series: 'kafka_topic_partition_current_offset{topic="telemetry",partition="0"}', values: 0+10000x12 120000x48}
+      - {series: 'kafka_consumergroup_lag{topic="telemetry",consumergroup="writer",partition="0"}', values: 200x12 20000x48}
+      - {series: 'kafka_consumergroup_lag{topic="telemetry",consumergroup="writer",partition="1"}', values: 200x12 20000x48}
+      - {series: 'kube_pod_container_status_restarts_total{namespace="grid",pod="writer-1"}', values: 0x12 0+1x48}
+    alert_rule_test:
+      - {eval_time: 2m30s, alertname: DatabaseDown, exp_alerts: []}
+      - eval_time: 8m
+        alertname: DatabaseDown
+        exp_alerts:
+          - exp_annotations: {summary: "The database is down. Readings wait in Kafka, substation alerts are delayed."}
+      - {eval_time: 3m30s, alertname: KafkaBrokerDown, exp_alerts: []}
+      - eval_time: 5m
+        alertname: KafkaBrokerDown
+        exp_alerts:
+          - exp_annotations: {summary: "Only 2 of 3 Kafka brokers are ready."}
+      - {eval_time: 3m30s, alertname: ConsumerLagHigh, exp_alerts: []}
+      - eval_time: 5m
+        alertname: ConsumerLagHigh
+        exp_alerts:
+          - exp_labels: {consumergroup: writer}
+            exp_annotations: {summary: "writer cannot keep up: 40000 readings are waiting."}
+      - {eval_time: 2m30s, alertname: NoReadings, exp_alerts: []}
+      - eval_time: 5m
+        alertname: NoReadings
+        exp_alerts:
+          - exp_annotations: {summary: No readings are arriving from any substation.}
+      - eval_time: 5m
+        alertname: PodCrashLooping
+        exp_alerts:
+          - exp_labels: {namespace: grid, pod: writer-1}
+            exp_annotations: {summary: writer-1 keeps restarting.}
