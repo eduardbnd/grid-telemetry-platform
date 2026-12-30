@@ -1,0 +1,16 @@
+apiVersion: k3d.io/v1alpha5
+kind: Simple
+metadata:
+  name: grid-telemetry
+image: rancher/k3s:v1.37.4-k3s1
+servers: 1
+agents: 3
+options:
+  k3s:
+    extraArgs:
+      # No web traffic comes into the cluster, so the ingress is not needed.
+      - arg: --disable=traefik
+        nodeFilters: [server:*]
+      # Keep workloads off the control plane, so any agent can be switched off safely.
+      - arg: --node-taint=node-role.kubernetes.io/control-plane:NoSchedule
+        nodeFilters: [server:*]
