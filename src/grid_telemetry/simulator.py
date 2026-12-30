@@ -3,7 +3,6 @@
 import asyncio
 import logging
 import os
-import signal
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 
@@ -11,6 +10,7 @@ from aiokafka import AIOKafkaProducer
 from aiokafka.errors import KafkaError
 
 from grid_telemetry.reading import Reading
+from grid_telemetry.service import configure_logging, stop_on_signal
 from grid_telemetry.substation import Substation
 
 log = logging.getLogger("simulator")
@@ -68,8 +68,8 @@ async def report(stats: Stats, period: float = 5.0) -> None:
 
 
 async def main() -> None:
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
-    logging.getLogger("aiokafka").setLevel(logging.CRITICAL)
+    configure_logging()
+    stop = stop_on_signal()
 
     sites = int(os.getenv("SITES", "1000"))
     interval = timedelta(seconds=float(os.getenv("INTERVAL_SECONDS", "1")))
@@ -84,11 +84,6 @@ async def main() -> None:
 
     async def send(reading: Reading) -> None:
         await producer.send_and_wait(topic, reading.to_json(), key=reading.site_id.encode())
-
-    stop = asyncio.Event()
-    loop = asyncio.get_running_loop()
-    for sig in (signal.SIGTERM, signal.SIGINT):
-        loop.add_signal_handler(sig, stop.set)
 
     stats = Stats()
     await producer.start()

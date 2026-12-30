@@ -65,5 +65,37 @@ services:
       SITES: ${SITES:-1000}
       INTERVAL_SECONDS: ${INTERVAL_SECONDS:-1}
 
+  timescaledb:
+    image: timescale/timescaledb:2.32.3-pg18
+    ports:
+      - "127.0.0.1:5432:5432"
+    environment:
+      POSTGRES_USER: grid
+      POSTGRES_PASSWORD: grid # Local development only.
+      POSTGRES_DB: grid
+    volumes:
+      - db-data:/var/lib/postgresql
+      # Runs once, when the volume is empty.
+      - ./db/schema.sql:/docker-entrypoint-initdb.d/100-schema.sql:ro
+    healthcheck:
+      test: pg_isready -h 127.0.0.1 -U grid
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  writer:
+    build: .
+    image: grid-telemetry
+    command: python -m grid_telemetry.writer
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+      timescaledb:
+        condition: service_healthy
+    environment:
+      KAFKA_BOOTSTRAP: kafka:9092
+      DATABASE_URL: postgresql://grid:grid@timescaledb:5432/grid
+
 volumes:
   kafka-data:
+  db-data:
