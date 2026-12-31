@@ -2,6 +2,7 @@ import asyncio
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
+import asyncpg
 import pytest
 
 from grid_telemetry.substation import Substation
@@ -45,6 +46,11 @@ def test_offset_is_committed_only_after_insert():
 def test_insert_is_retried_while_database_is_down():
     down = ConnectionRefusedError()
     assert run_store([down, down, 2]) == ["insert", "insert", "insert", "commit"]
+
+
+def test_insert_is_retried_when_connection_breaks_during_a_query():
+    broken = asyncpg.InternalClientError("another operation is in progress")
+    assert run_store([broken, 2]) == ["insert", "insert", "commit"]
 
 
 def test_stopping_during_outage_does_not_commit():

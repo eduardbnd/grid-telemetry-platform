@@ -27,6 +27,8 @@ DATABASE_UNAVAILABLE = (
     asyncpg.PostgresConnectionError,
     asyncpg.OperatorInterventionError,
     asyncpg.InsufficientResourcesError,
+    # The driver raises this when the server closes the connection in the middle of a query.
+    asyncpg.InternalClientError,
 )
 
 
